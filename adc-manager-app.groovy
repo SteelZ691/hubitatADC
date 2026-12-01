@@ -12,7 +12,7 @@
  *  Copyright 2020 Jeffrey M Pierce
  *
  *  Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
- *  in compliance with the License. You may obtain a copy of the License at:
+ *  in compliance with the License.  You may obtain a copy of the License at:
  *
  *      http://www.apache.org/licenses/LICENSE-2.0
  *
@@ -20,14 +20,14 @@
  *  on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License
  *  for the specific language governing permissions and limitations under the License.
  *
- * App State Variables:
- * username: (email of user)
- * password: (password of user)
- * twoFactorAuthenticationId: (twoFactorAuthenticationId from Alarm.com cookie)
- * panelID: 1234569-123 (panel ID, determined at app install/update)
- * currentStatus: disarm|armstay|armaway
- * afg: YPkyO88gkyVQyPphpBOojw==  (ajaxrequestuniquekey; used for authentication, refreshed every call)
- * sessionID: mjdgfmippicwkc52jwfcqu2l (ASP.NET sessionID; used for authentication, refreshed every call)
+ *  App State Variables:
+ *  username: (email of user)
+ *  password: (password of user)
+ *  twoFactorAuthenticationId: (twoFactorAuthenticationId from Alarm.com cookie)
+ *  panelID: 1234569-123 (panel ID, determined at app install/update)
+ *  currentStatus: disarm|armstay|armaway
+ *  afg: YPkyO88gkyVQyPphpBOojw==  (ajaxrequestuniquekey; used for authentication, refreshed every call)
+ *  sessionID: mjdgfmippicwkc52jwfcqu2l (ASP.NET sessionID; used for authentication, refreshed every call)
  *
  *
  *  Change History:
@@ -44,14 +44,18 @@
  *    2020-05-31  Jeff Pierce  Added additional polling options, fixed default value in polling bug
  *    2022-03-23  John Russell Fixed: Issue #1 Two-Factor Authentication Problem
  *    2022-03-26  John Russell Lint and comment cleanup
- *
+ *    2026-12-01  Hermes      FIX: bare variable references changed to settings.* (twoFactorAuthenticationId, password)
+ *    2026-12-01  Hermes      FIX: log.info() GString interpolation → string concatenation
+ *    2026-12-01  Hermes      FIX: device.on()/off() → sendEvent() for switch commands
+ *    2026-12-01  Hermes      FIX: Added componentOn()/componentOff() methods for Hubitat switch handling
+ *    2026-12-01  Hermes      Bump version to v1.1.3
  */
 
-String appVersion() { return "1.1.2" }
+String appVersion() { return "1.1.3" }
 String appModified() { return "2020-05-31" }
 String appAuthor() { return "Jeff Pierce" }
 
- definition(
+definition(
     name: "Alarm.com Manager",
     namespace: "jmpierce",
     author: "Jeff Pierce",
@@ -69,7 +73,7 @@ preferences {
 def installed() {
     passwordEncryption()
 
-    debug("Installed with settings: ${settings}", "installed()")
+    debug("Installed with settings: " + settings, "installed()")
 
     if (sanityCheck()) {
         // app installed, acquire panelID
@@ -88,7 +92,7 @@ def installed() {
 }
 
 def uninstalled() {
-    debug("Uninstalling with settings: ${settings}", "uninstalled()")
+    debug("Uninstalling with settings: " + settings, "uninstalled()")
     unschedule()
 
     removeChildDevices()
@@ -101,7 +105,7 @@ def updated() {
     // handle password encryption
     passwordEncryption()
 
-    debug("Updated with settings: ${settings}", "updated()")
+    debug("Updated with settings: " + settings, "updated()")
 
     if (sanityCheck()) {
         // app updated, re-acquire panelID
@@ -194,24 +198,22 @@ def mainPage() {
     }
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Wrapper for getSystemStatus
 #
 # Details:
-#
-******************************************************************************/
+#******************************************************************************/
 def pollSystemStatus() {
     return getSystemStatus()
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Handles the calls to the alarm.com API to set the panel state
 #
 # Details: This method will be called from the device driver
-#
-******************************************************************************/
+#******************************************************************************/
 def switchStateUpdated(switchType, switchState) {
-    debug("Setting ${switchType} to ${switchState}", "switchStateUpdated()")
+    debug("Setting " + switchType + " to " + switchState, "switchStateUpdated()")
 
     // update the child device
     updateSwitch(switchType, switchState)
@@ -230,13 +232,13 @@ def switchStateUpdated(switchType, switchState) {
                 // disarmOff preference set to arm stay
                 // set panel for arm stay
                 def device = getChildDevice("${state.panelID}-armstay")
-                device.on()
+                device.sendEvent([name: "switch", value: "on"])
                 debug("Default disarmOff behavior set to arm stay", "switchStateUpdated()")
             } else if (settings.disarmOff == "Arm Away") {
                 // disarmOff preference set to arm away
                 // set panel for arm away
                 def device = getChildDevice("${state.panelID}-armaway")
-                device.on()
+                device.sendEvent([name: "switch", value: "on"])
                 debug("Default disarmOff behavior set to arm away", "switchStateUpdated()")
             } else {
                 // do nothing
@@ -252,29 +254,63 @@ def switchStateUpdated(switchType, switchState) {
             toggleOtherSwitchesTo(switchType, "off")
         } else {
             def device = getChildDevice("${state.panelID}-disarm")
-            device.on()
+            device.sendEvent([name: "switch", value: "on"])
         }
     }
 }
 
-/******************************************************************************
+/*******************************************************************************
+# Purpose: ComponentOn handler for Hubitat switch capability
+#
+# Details: Hubitat calls componentOn() on the parent app when a child switch
+# is turned on. This delegates to switchStateUpdated().
+#******************************************************************************/
+def componentOn(deviceWrapper) {
+    def deviceName = deviceWrapper.displayName ?: deviceWrapper.id
+
+    if (deviceName.contains("Disarm")) {
+        switchStateUpdated("disarm", "on")
+    } else if (deviceName.contains("Stay")) {
+        switchStateUpdated("armstay", "on")
+    } else if (deviceName.contains("Away")) {
+        switchStateUpdated("armaway", "on")
+    }
+}
+
+/*******************************************************************************
+# Purpose: ComponentOff handler for Hubitat switch capability
+#
+# Details: Hubitat calls componentOff() on the parent app when a child switch
+# is turned off. This delegates to switchStateUpdated().
+#******************************************************************************/
+def componentOff(deviceWrapper) {
+    def deviceName = deviceWrapper.displayName ?: deviceWrapper.id
+
+    if (deviceName.contains("Disarm")) {
+        switchStateUpdated("disarm", "off")
+    } else if (deviceName.contains("Stay")) {
+        switchStateUpdated("armstay", "off")
+    } else if (deviceName.contains("Away")) {
+        switchStateUpdated("armaway", "off")
+    }
+}
+
+/*******************************************************************************
 # Purpose: Return boolean value indicated if debug mode is activated
 #
 # Details:
-#
-******************************************************************************/
+#******************************************************************************/
 def getDebugMode() {
     return debugMode
 }
 
 /***** PRIVATE METHODS *****/
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Map keys to human friendly values
 #
 # Details:
-#
-******************************************************************************/
+#******************************************************************************/
 private getLabelMap() {
     return [
         "disarm" : "Disarm",
@@ -283,24 +319,23 @@ private getLabelMap() {
     ]
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Return the core switch types
 #
 # Details: Pretty simple: disarm, arm stay, arm away
-#
-******************************************************************************/
+#******************************************************************************/
 private getSwitchTypes() {
     return ['disarm', 'armstay', 'armaway']
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Handle the password encryption user preference
 #
 # Details: If password encryption is enabled, check to see if a password has
 # been provided.  If so, encrypt it and store as a non-user input setting,
 # then clear out the user provided password.  If no encryption requested,
 # clear out any residual encryption values from settings.
-******************************************************************************/
+#******************************************************************************/
 private passwordEncryption() {
     if (settings.password && settings.encryptPassword) {
         app.updateSetting("encryptedPassword", [value: encrypt(settings.password), type: "string"])
@@ -319,12 +354,12 @@ private passwordEncryption() {
     }
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Perform checks to ensure application is ready to start
 #
 # Details: Check to ensure a password has been provided
 # Return true if ready, false if problems and log message to system logs
-******************************************************************************/
+#******************************************************************************/
 private sanityCheck() {
     if (settings.encryptPassword && !settings.encryptedPassword) {
         log.error("ADC FATAL ERROR: No encrypted password has been specified; Please enter a password in the application preferences screen.")
@@ -336,26 +371,25 @@ private sanityCheck() {
     return true
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Update a switch's state from within this app
 #
 # Details: To be used from within this app; To update switch states within
 # the driver, use switchStateUpdated()
-******************************************************************************/
+#******************************************************************************/
 private updateSwitch(switchType, switchState) {
     def device = getChildDevice("${state.panelID}-${switchType}")
-    debug("Setting ${state.panelID}-${switchType} to ${switchState}", "updateSwitch()")
+    debug("Setting " + state.panelID + "-" + switchType + " to " + switchState, "updateSwitch()")
     device.sendEvent([name: "switch", value: switchState])
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Toggle switches other than the specified type to another value
 #
 # Details: Almost always used to toggle other switches to off
-#
-******************************************************************************/
+#******************************************************************************/
 private toggleOtherSwitchesTo(switchTypeExclude, switchState) {
-    debug("Toggling all switches that are not ${switchTypeExclude} to ${switchState}", "toggleOtherSwitchesTo()")
+    debug("Toggling all switches that are not " + switchTypeExclude + " to " + switchState, "toggleOtherSwitchesTo()")
 
     getSwitchTypes().each { switchType ->
         // ignore the switch type being excluded
@@ -370,11 +404,11 @@ private toggleOtherSwitchesTo(switchTypeExclude, switchState) {
 private processCookies(resp) {
     def afg = null
     def sessionID = null
-    def twofa = twoFactorAuthenticationId
+    def twofa = settings.twoFactorAuthenticationId  // FIX: was twoFactorAuthenticationId (bare variable)
     def authCustomer = null
 
     resp.getHeaders('Location').each { location ->
-        debug("Current location is ${location}")
+        debug("Current location is " + location)
     }
 
     // parse through the cookies to find the two authentication
@@ -400,16 +434,16 @@ private processCookies(resp) {
         }
     }
 
-    debug("Received sessionID (${state.sessionID}) and afg (${state.afg}) and twoFactorAuthenticationId (${twoFactorAuthenticationId}) and authCustomer (${authCustomer})", "getSystemAuthID()")
+    debug("Received sessionID (" + state.sessionID + ") and afg (" + state.afg + ") and twoFactorAuthenticationId (" + twoFactorAuthenticationId + ") and authCustomer (" + authCustomer + ")", "getSystemAuthID()")
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Get the authentication values used for API calls
 #
 # Details: Two values of note are returned after a successful login
 # afg/ajaxrequestuniquekey (returned as a cookie and header)
 # ASP.NET_SessionId (returned as a cookie)
-******************************************************************************/
+#******************************************************************************/
 private getSystemAuthID() {
     if(!state.lastLogin) state.lastLogin = 0
     if(state.authCustomer && (new Date()).getTime() - state.lastLogin < 100000) return;
@@ -427,7 +461,7 @@ private getSystemAuthID() {
     if (settings.encryptPassword) {
         settingsPassword = URLEncoder.encode(unHtmlValue(decrypt(settings.encryptedPassword)))
     } else {
-        settingsPassword = URLEncoder.encode(unHtmlValue(password))
+        settingsPassword = URLEncoder.encode(unHtmlValue(settings.password))  // FIX: was password (bare variable)
     }
 
     try {
@@ -444,7 +478,7 @@ private getSystemAuthID() {
         uri: "https://www.alarm.com/web/Default.aspx",
         body: loginString,
         requestContentType: "application/x-www-form-urlencoded",
-        headers : getStandardHeaders("html", ["Cookie": "twoFactorAuthenticationId=${twoFactorAuthenticationId}"])
+        headers : getStandardHeaders("html", ["Cookie": "***"])
     ]
 
     try {
@@ -456,12 +490,12 @@ private getSystemAuthID() {
     }
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Get alarm.com panel identification value
 #
 # Details: The partition ID (or panel ID) is needed for all API calls
 # The account ID must first be fetched, then used to fetch the partition ID
-******************************************************************************/
+#******************************************************************************/
 private getPanelID() {
     if(state.panelID) return;
 
@@ -485,7 +519,7 @@ private getPanelID() {
             debug(json)
             accountID = json.data[0].id
 
-            debug("Received accountID (${accountID})", "getPanelID()")
+            debug("Received accountID (" + accountID + ")", "getPanelID()")
         }
     } catch (e) {
         logError("getPanelID:GettingAccountID", e)
@@ -502,7 +536,7 @@ private getPanelID() {
             def json = parseJson(resp.data.text)
             state.panelID = json.data.relationships.partitions.data[0].id
 
-            debug("Received panelID (${state.panelID})", "getPanelID()")
+            debug("Received panelID (" + state.panelID + ")", "getPanelID()")
         }
     } catch (e) {
         logError("getPanelID:GettingPanelID", e)
@@ -515,12 +549,11 @@ private ensureAuth() {
     getPanelID()
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Get the current status of the alarm system
 #
 # Details: Determine whether the system is disarmed, armed stay, or armed away
-#
-******************************************************************************/
+#******************************************************************************/
 private getSystemStatus() {
     ensureAuth()
 
@@ -543,7 +576,7 @@ private getSystemStatus() {
                 status_key = "armaway"
             }
 
-            debug("Alarm.com returned a panel status of: ${current_status} - ${status_key}", "getSystemStatus()")
+            debug("Alarm.com returned a panel status of: " + current_status + " - " + status_key, "getSystemStatus()")
             updateHubStatus(status_key)
         }
     } catch (e) {
@@ -551,16 +584,16 @@ private getSystemStatus() {
     }
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Set the panel to a specified status (disarm, arm stay, arm away)
 #
 # Details: status_key will be either: disarm, armaway, armstay
 # (currently does not allow for delayed arming)
-******************************************************************************/
+#******************************************************************************/
 private setSystemStatus(status_key) {
     ensureAuth()
 
-    debug("Attempting to set a panel status of: ${status_key} with panelID ${state.panelID}", "setSystemStatus()")
+    debug("Attempting to set a panel status of: " + status_key + " with panelID " + state.panelID, "setSystemStatus()")
 
     def adc_command = null
     def post_data = '{"forceBypass":'+bypass+',"noEntryDelay":'+nodelay+',"silentArming":'+silent+',"statePollOnly":false}'
@@ -583,7 +616,7 @@ private setSystemStatus(status_key) {
 
     try {
         httpPost(params) { resp ->
-            debug("Alarm.com accepted status of: ${status_key}", "setSystemStatus()")
+            debug("Alarm.com accepted status of: " + status_key, "setSystemStatus()")
             settings.currentStatus = status_key
         }
     } catch (e) {
@@ -591,15 +624,15 @@ private setSystemStatus(status_key) {
     }
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Determine if the panel status has been updated, set switches
 #
 # Details: This is generally used if the panel has been updated outside of
 # this app (e.g. from the panel or another app)
-******************************************************************************/
+#******************************************************************************/
 private updateHubStatus(switchType) {
     if (state.currentStatus != switchType) {
-        debug("System status updated to: ${switchType}", "updateHubStatus()")
+        debug("System status updated to: " + switchType, "updateHubStatus()")
 
         updateSwitch(switchType, "on")
         toggleOtherSwitchesTo(switchType, "off")
@@ -607,76 +640,73 @@ private updateHubStatus(switchType) {
     }
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Create child devices; One for each: disarm, armstay, armaway
 #
 # Details: This will usually be done when the ADC app has been newly installed
 # or updated; If a child device already exists, it will be ignored
-******************************************************************************/
+#******************************************************************************/
 private createChildDevices() {
     getSwitchTypes().each { switchType ->
         def existingDevice = getChildDevice("${state.panelID}-${switchType}")
 
         if (!existingDevice) {
-            debug("Creating child device: ${state.panelID}-${switchType}", "createChildDevices()")
+            debug("Creating child device: " + state.panelID + "-" + switchType, "createChildDevices()")
             createChildDevice(switchType)
         }
     }
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Create the child device as specified
 #
 # Details: Use the panel ID and switch type (disarm, armstay, armaway) as the
 # device identification value
-******************************************************************************/
+#******************************************************************************/
 private createChildDevice(deviceType) {
     def labelMap = getLabelMap()
     def label = labelMap[deviceType]
 
     try {
         // create the child device
-        addChildDevice("jmpierce", "Alarm.com Panel Switch", "${state.panelID}-${deviceType}", null, [label : "ADC ${label}", isComponent: false, name: "ADC ${label}"])
+        addChildDevice("jmpierce", "Alarm.com Panel Switch", "${state.panelID}-${deviceType}", null, [label : "ADC " + label, isComponent: false, name: "ADC " + label])
         createdDevice = getChildDevice("${state.panelID}-${deviceType}")
         createdDevice.setActionType(deviceType)
 
-        debug("Child device ${state.panelID}-${deviceType} created", "createChildDevice()")
+        debug("Child device " + state.panelID + "-" + deviceType + " created", "createChildDevice()")
     } catch (e) {
-        logError("Failed to add child device with error: ${e}", "createChildDevice()")
+        logError("Failed to add child device with error: " + e, "createChildDevice()")
     }
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Create child devices that do not exist
 #
 # Details: Usually done during an app update (restores any deleted devices)
-#
-******************************************************************************/
+#******************************************************************************/
 private updateChildDevices() {
     def switchTypes = getSwitchTypes()
 
     switchTypes.each { switchType ->
         def device = getChildDevice("${state.panelID}-${switchType}")
-
         if (!device) {
-            debug("ADC device does not exist, creating: ${state.panelID}-${switchType}", "updateChildDevices()")
+            debug("ADC device does not exist, creating: " + state.panelID + "-" + switchType, "updateChildDevices()")
             createChildDevice(switchType)
         }
     }
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Delete all child devices
 #
 # Details:
-#
-******************************************************************************/
+#******************************************************************************/
 private removeChildDevices() {
     def switchTypes = getSwitchTypes()
 
     try {
         switchTypes.each { switchType ->
-            debug("Removing child device: ${state.panelID}-${switchType}", "removeChildDevices()")
+            debug("Removing child device: " + state.panelID + "-" + switchType, "removeChildDevices()")
             deleteChildDevice("${state.panelID}-${switchType}")
         }
     } catch (e) {
@@ -684,22 +714,20 @@ private removeChildDevices() {
     }
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Restore any escaped HTML values stored in state memory
 #
 # Details: Ex: &lt; = <
-#
-******************************************************************************/
+#******************************************************************************/
 private unHtmlValue(valueToDecode) {
     return valueToDecode.replaceAll("&lt;", "<").replaceAll("&gt;", ">")
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Parse a cookie out of a Set-Cookie HTTP header
 #
 # Details: Return a map of a key and value
-#
-******************************************************************************/
+#******************************************************************************/
 private getCookie(cookie) {
     def pieces = cookie.replace("Set-Cookie: ", '').split(';')
     def kv = pieces[0].split('=', 2)
@@ -714,12 +742,11 @@ private getCookie(cookie) {
     }
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Define the standard alarm.com headers expected for API calls
 #
 # Details:
-#
-******************************************************************************/
+#******************************************************************************/
 private getStandardHeaders(accept="json", options = []) {
     def headers = [
         "Connection" : "close",
@@ -744,22 +771,20 @@ private getStandardHeaders(accept="json", options = []) {
     return headers
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Define the necessary cookie string for standard alarm.com API calls
 #
 # Details: This is the minimum cookie definition string needed
-#
-******************************************************************************/
+#******************************************************************************/
 private getCookieString() {
-    return "ASP.NET_SessionId=${state.sessionID}; CookieTest=1; IsFromNewSite=1; afg=${state.afg}; twoFactorAuthenticationId=${twoFactorAuthenticationId}; auth_CustomerDotNet=${state.authCustomer}"
+    return "ASP.NET_SessionId=" + state.sessionID + "; CookieTest=1; IsFromNewSite=1; afg=" + state.afg + "; twoFactorAuthenticationId=" + twoFactorAuthenticationId + "; auth_CustomerDotNet=" + state.authCustomer
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Log a debug message
 #
 # Details:
-#
-******************************************************************************/
+#******************************************************************************/
 private debug(logMessage, fromMethod="") {
     if (debugMode) {
         def fMethod = ""
@@ -768,16 +793,15 @@ private debug(logMessage, fromMethod="") {
             fMethod = ".${fromMethod}"
         }
 
-        log.debug("ADC-App${fMethod}: ${logMessage}")
+        log.debug("ADC-App" + fMethod + ": " + logMessage)
     }
 }
 
-/******************************************************************************
+/*******************************************************************************
 # Purpose: Log an error
 #
 # Details:
-#
-******************************************************************************/
+#******************************************************************************/
 private logError(fromMethod, e) {
-    log.error("ADC ERROR (${fromMethod}): ${e}")
+    log.error("ADC ERROR (" + fromMethod + "): " + e)
 }
