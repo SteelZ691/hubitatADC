@@ -61,3 +61,9 @@ arm stay and arm away as toggles
 ## v1.1.2 Changes
 - Added additional polling options
 - Fixed polling default value bug
+
+## v1.1.3 Changes
+- Bare variable references → settings.twoFactorAuthenticationId and settings.password (was causing auth to fail silently)
+- log.info() GString interpolation → string concatenation (Hubitat's LogWrapper rejects GString + String args)
+- device.on()/device.off() → device.sendEvent([name: "switch", value: ...]) (proper Hubitat switch state updates)
+- Added componentOn()/componentOff() methods — Hubitat calls these on the parent app when child switches are toggled; they were missing entirely
